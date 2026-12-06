@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="sk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAP2IPTV</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>SAP2IPTV</h1>
+        <p id="status" role="status">Načítavam stav služby…</p>
+      </div>
+      <a class="button" href="/playlist.m3u">Otvoriť M3U</a>
+    </header>
+    <section aria-labelledby="channels-title">
+      <div class="toolbar">
+        <h2 id="channels-title">Kanály <span id="count"></span></h2>
+        <label>Hľadať <input id="filter" type="search" placeholder="Názov kanála"></label>
+      </div>
+      <p id="empty">Načítavam kanály…</p>
+      <ul id="channels"></ul>
+    </section>
+    <footer><a href="/api/stats">Štatistiky</a> <a href="/healthz">Stav služby</a></footer>
+  </main>
+</body>
+</html>

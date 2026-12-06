@@ -1,0 +1,62 @@
+name: Docker image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Validate Compose and run Python tests in Docker
+        run: |
+          SAP2IPTV_ENV_FILE=.env.example docker compose config --quiet
+          docker build --progress plain --target test --tag sap2iptv:test .
+
+      - name: Build runtime image
+        run: |
+          docker build --progress plain --target runtime \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --tag sap2iptv:ci .
+
+      - name: Check that the Linux container starts
+        run: |
+          trap 'docker logs sap2iptv-ci; docker rm -f sap2iptv-ci >/dev/null' EXIT
+          docker run --detach --name sap2iptv-ci --init --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            --tmpfs /data:rw,uid=10001,gid=10001,mode=0750 sap2iptv:ci
+          for attempt in {1..15}; do
+            if docker exec sap2iptv-ci python -m sap2iptv --healthcheck; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+
+      - name: Publish to GitHub Container Registry
+        if: github.ref == 'refs/heads/main'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag sap2iptv:ci "$image:sha-$GITHUB_SHA"
+          docker tag sap2iptv:ci "$image:latest"
+          docker push "$image:sha-$GITHUB_SHA"
+          docker push "$image:latest"

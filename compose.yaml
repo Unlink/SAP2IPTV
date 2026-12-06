@@ -1,0 +1,20 @@
+name: sap2iptv
+services:
+  sap2iptv:
+    build:
+      context: .
+      target: runtime
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    stop_grace_period: 15s
+    env_file:
+      - ${SAP2IPTV_ENV_FILE:-.env}
+    volumes:
+      - catalog:/data
+volumes:
+  catalog:
