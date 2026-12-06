@@ -84,13 +84,13 @@ class CatalogTests(unittest.TestCase):
 
     def test_update_refresh_and_deletion_by_matching_sender_and_version(self):
         self.catalog.ingest(packet(sdp()), PEER, 100)
-        self.catalog.ingest(packet(sdp(version=2, name="Obnovený"), msg_id=8), PEER, 110)
+        self.catalog.ingest(packet(sdp(version=2, name="Updated HD"), msg_id=8), PEER, 110)
         self.catalog.ingest(packet(sdp()), PEER, 120)
         old_delete = packet(ORIGIN.format(version=1), deletion=True)
         self.catalog.ingest(old_delete, PEER, 121)
         new_delete = packet(ORIGIN.format(version=2), deletion=True, compress=True)
         self.catalog.ingest(new_delete, "192.0.2.99", 122)
-        self.assertEqual(self.catalog.channels(123)[0].name, "Obnovený")
+        self.assertEqual(self.catalog.channels(123)[0].name, "Updated HD")
         self.catalog.ingest(new_delete, PEER, 124)
         self.assertEqual(self.catalog.channels(124), [])
 

@@ -59,12 +59,12 @@ class HttpTests(unittest.TestCase):
     def test_dynamic_playlist_api_and_ssm_relay(self):
         server, _, catalog = self.setup_app()
         self.assertEqual(self.request(server, "/playlist.m3u"), (200, b"#EXTM3U\n"))
-        catalog.ingest(packet(sdp(group="232.0.10.1/32", name='TV "Č" <script>',
+        catalog.ingest(packet(sdp(group="232.0.10.1/32", name='TV "Café" <script>',
                                   attributes="a=source-filter: incl IN IP4 * 192.0.2.11\r\n")), PEER)
         status, body = self.request(server, "/api/channels")
         self.assertEqual(status, 200)
         channel = json.loads(body)["channels"][0]
-        self.assertEqual(channel["name"], 'TV "Č" <script>')
+        self.assertEqual(channel["name"], 'TV "Café" <script>')
         path = "/stream/" + channel["id"]
         self.assertIn(("http://iptv.example:8180" + path).encode(),
                       self.request(server, "/playlist.m3u", headers={"Host": "wrong.test"})[1])
