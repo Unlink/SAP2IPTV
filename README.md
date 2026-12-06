@@ -1,137 +1,106 @@
 # SAP2IPTV
 
-SAP2IPTV počúva SAP oznámenia na pracovnom Linux serveri a z ich SDP zostavuje priebežne aktualizovaný M3U playlist. Keď Jellyfin požiada o kanál, udpxy sa prihlási do príslušnej multicast skupiny a SAP2IPTV odošle MPEG-TS cez HTTP.
+SAP2IPTV discovers IPTV channels from SAP/SDP announcements and makes their multicast UDP or RTP streams available over HTTP. It generates an up-to-date M3U playlist, serves a searchable channel list, and exposes a small API for monitoring. Any compatible IPTV client can use the playlist or the individual stream URLs. Examples include VLC and Jellyfin's M3U tuner.
 
 ```text
-IPTV sieť v práci
-  SAP/SDP ──► katalóg a M3U ─────┐
-  UDP/RTP ──► udpxy (loopback) ──┴──► SAP2IPTV HTTP ──► Jellyfin na Synology
+SAP/SDP announcements ──► Channel catalog ──► M3U, web UI, API
+Multicast UDP/RTP     ──► udpxy           ──► HTTP MPEG-TS
 ```
 
-Jeden nový kontajner používa sieť Linux hostiteľa. Jellyfin používa svoj existujúci režim Docker bridge a na playlist aj streamy mu stačí HTTP spojenie. Compose obsahuje iba SAP2IPTV a jeho dátový zväzok. Fáza 1 nevyžaduje úpravu firewallu, RPi, MikroTiku ani prepojenie domácich a pracovných LAN.
+udpxy joins a media group on demand when a client opens a stream. The SAP subscriber keeps discovering channels independently of playback.
 
-## Nasadenie na Linuxe
+## Quick start
 
-1. Over, že Linux host vidí IPTV VLAN alebo rozhranie so SAP a multicastom. Zisti IPv4 adresu tohto rozhrania a samostatne adresu Linux hosta, ktorú vie dosiahnuť Jellyfin. Adresy môžu byť rovnaké.
+You need a Linux host with Docker Compose and an IPv4 interface that can receive the SAP announcements and IPTV multicast. SAP2IPTV runs in one container using host networking so it can join multicast groups on that interface.
 
-   ```bash
-   ip -br -4 addr
-   ss -ltn '( sport = :8080 or sport = :4022 )'
-   ```
+```bash
+git clone https://github.com/Unlink/SAP2IPTV.git
+cd SAP2IPTV
+cp .env.example .env
+ip -br -4 addr
+```
 
-2. Skopíruj konfiguráciu a uprav `.env`. Príklad používa ilustračné adresy. `192.168.10.50` je pracovný Linux host, `192.168.10.60` je viditeľná zdrojová adresa spojení Jellyfinu a `10.20.30.40` je adresa rozhrania Linux hosta na IPTV sieti.
+Set `MULTICAST_IP` in `.env` to the local IPv4 address of the interface that receives IPTV. Set `SAP_GROUPS` and `SAP_PORT` if the feed uses a different announcement address or port.
 
-   ```bash
-   cp .env.example .env
-   ```
+```bash
+docker compose config --quiet
+docker compose up -d --build
+docker compose logs --tail=80 sap2iptv
+curl -fsS http://127.0.0.1:8080/healthz
+```
 
-   ```dotenv
-   MULTICAST_IP=10.20.30.40
-   HTTP_BIND=192.168.10.50
-   HTTP_PORT=8080
-   PUBLIC_BASE_URL=http://192.168.10.50:8080
-   HTTP_ALLOWED_CIDRS=127.0.0.0/8,192.168.10.60/32
-   ```
+Open `http://127.0.0.1:8080/` on the host, or load `http://127.0.0.1:8080/playlist.m3u` in an IPTV client. It may take several minutes for the first SAP announcement to arrive.
 
-   Pre prístup k webu pridaj IP pracovnej stanice ako ďalší `/32`. Loopback rozsah ponechaj pre kontrolu stavu. Pri bežnom odchádzajúcom Docker NAT bude zdrojom spojenia adresa NAS, presnú adresu over podľa skutočnej trasy. Odporúča sa zúžiť aj `SAP_SENDER_CIDRS` a `MEDIA_ALLOWED_CIDRS` na rozsahy IPTV poskytovateľa.
+To serve a client on another device, bind to a host address the client can reach and allow the client's source IP. This example uses `192.168.10.50` for the server and `192.168.10.60` for the client.
 
-3. Na pracovnom Linuxe zostav a spusti kontajner. Prvé zostavenie potrebuje prístup k Docker Hubu, Debian repozitárom a zdrojom udpxy na GitHube.
+```dotenv
+HTTP_BIND=192.168.10.50
+HTTP_PORT=8080
+PUBLIC_BASE_URL=http://192.168.10.50:8080
+HTTP_ALLOWED_CIDRS=127.0.0.0/8,192.168.10.60/32
+```
 
-   ```bash
-   docker compose config --quiet
-   docker compose build
-   docker compose up -d
-   docker compose ps
-   docker compose logs --tail=80 sap2iptv
-   docker compose exec sap2iptv python -m sap2iptv --healthcheck
-   ```
+After updating `.env`, run `docker compose up -d` and use `http://192.168.10.50:8080/playlist.m3u` from the client. Keep loopback in the allowlist for the container's health check. `docker compose down` stops the service and keeps the catalog volume. Adding `-v` removes the volume.
 
-   Docker aj udpxy používajú porty priamo na Linux hoste. Ak je niektorý obsadený, zvoľ voľný port v `.env`. Pri zmene `HTTP_PORT` uprav aj `PUBLIC_BASE_URL` a URL tunera.
+## Configuration
 
-4. Z povoleného klienta načítaj `http://192.168.10.50:8080/api/stats` a `http://192.168.10.50:8080/playlist.m3u`. Prvé SAP oznámenie môže prísť po niekoľkých minútach. Otvor jeden z odkazov z playlistu vo VLC alebo pomocou `ffprobe`.
-
-5. Na Synology v Jellyfine otvor **Dashboard → Live TV → Tuner Devices → M3U Tuner**. Do poľa URL vlož napríklad `http://192.168.10.50:8080/playlist.m3u`. Over, že cesta funguje zo samotného kontajnera Jellyfin. Pri ostatných klientoch počítaj so spoločným limitom `MAX_STREAMS`. Keď sa katalóg zmení, server vráti aktuálnu verziu pri každom HTTP načítaní. Kedy sa zmeny objavia v Jellyfine, závisí od jeho obnovy kanálov. [Návod Jellyfin Live TV](https://jellyfin.org/docs/general/server/live-tv/setup-guide/)
-
-Pri zastavení projektu použi `docker compose down`. Pomenovaný zväzok `sap2iptv_catalog` obsahuje cache. Parameter `-v` ho vymaže.
-
-## Konfigurácia
-
-| Premenná | Predvolené | Použitie |
+| Variable | Default | Description |
 |---|---|---|
-| `MULTICAST_IP` | `0.0.0.0` | IPv4 vybraného lokálneho rozhrania pre SAP aj udpxy. Nula prenechá výber Linuxu. Pri viacerých rozhraniach použi konkrétnu IP. |
-| `SAP_GROUPS`, `SAP_PORT` | `224.2.127.254`, `9875` | Najviac 16 IPv4 ASM skupín oddelených čiarkou a jeden spoločný UDP port. Zadaj aj skupiny lokálneho rozsahu, ak ich IPTV používa. |
-| `SAP_SENDER_CIDRS` | `0.0.0.0/0` | Povolené IPv4 rozsahy odosielateľov oznámení z pohľadu UDP socketu. |
-| `MEDIA_ALLOWED_CIDRS` | `239.0.0.0/8,232.0.0.0/8` | Povolené cieľové rozsahy IPTV streamov. Link-local riadiaci rozsah `224.0.0.0/24` sa vždy vynechá. |
-| `SAP_TTL_SECONDS` | `3600` | Maximálny vek od posledného platného oznámenia. Nastav podľa skutočnej obnovy v pracovnej sieti. |
-| `MAX_SESSIONS` | `512` | Horný limit počtu SAP relácií v pamäti a cache. Každé oznámenie podporuje najviac 16 sekcií médií. |
-| `HTTP_BIND`, `HTTP_PORT` | `127.0.0.1`, `8080` | Lokálna IPv4 adresa a TCP port pre web, playlist, API aj streamy. |
-| `HTTP_ALLOWED_CIDRS` | `127.0.0.0/8` | Povolené zdrojové adresy klientov ako IPv4 CIDR oddelené čiarkou. Povolenie celého IPv4 rozsahu konfigurácia odmietne. |
-| `PUBLIC_BASE_URL` | `http://127.0.0.1:8080` v príklade | URL dostupná z Jellyfinu, napríklad `http://192.168.10.50:8080`. Zadáva sa bez cesty a parametrov. Pri HTTPS musí TLS zabezpečiť existujúci schválený prístupový bod. |
-| `UDPXY_BIND`, `UDPXY_PORT` | `127.0.0.1`, `4022` | Interný TCP listener, viazaný výhradne na `127.0.0.0/8`. Pri štandardnom host networkingu k nemu majú prístup procesy na Linux hoste. |
-| `MAX_STREAMS` | `4` | Limit súbežných relácií pre relay aj udpxy. |
-| `STREAM_TIMEOUT_SECONDS` | `8` | Limit čakania udpxy na dáta z multicastu v sekundách. HTTP spojenie k udpxy má o sekundu dlhší časový limit. |
-| `CACHE_FILE`, `CACHE_INTERVAL_SECONDS` | `/data/catalog.json`, `5` | Umiestnenie súboru a interval zápisu zmenenej cache. Pri riadnom ukončení sa zapíšu čakajúce zmeny. |
+| `MULTICAST_IP` | `0.0.0.0` | Local IPv4 interface address for SAP and udpxy. With multiple interfaces, specify the address explicitly. |
+| `SAP_GROUPS` | `224.2.127.254` | Comma-separated list of up to 16 IPv4 any-source multicast groups for SAP. |
+| `SAP_PORT` | `9875` | UDP port shared by the configured SAP groups. |
+| `SAP_SENDER_CIDRS` | `0.0.0.0/0` | Allowed source IPv4 networks for SAP datagrams. Narrow this to your feed's sender ranges when known. |
+| `MEDIA_ALLOWED_CIDRS` | `239.0.0.0/8,232.0.0.0/8` | Allowed media destination ranges. The link-local control block `224.0.0.0/24` is excluded. |
+| `SAP_TTL_SECONDS` | `3600` | Maximum age since the last valid announcement. Use a value that accommodates the feed's announcement interval. |
+| `MAX_SESSIONS` | `512` | Maximum number of cached SAP sessions. Up to 16 media sections are accepted per announcement. |
+| `HTTP_BIND`, `HTTP_PORT` | `127.0.0.1`, `8080` | IPv4 address and TCP port for the web UI, API, playlist, and streams. |
+| `HTTP_ALLOWED_CIDRS` | `127.0.0.0/8` | Comma-separated allowlist of client IPv4 networks. |
+| `PUBLIC_BASE_URL` | `http://127.0.0.1:8080` | Origin embedded in playlist and API stream URLs. Set it to the address clients can reach, without a path or query. HTTPS requires a separate TLS endpoint. |
+| `UDPXY_BIND`, `UDPXY_PORT` | `127.0.0.1`, `4022` | udpxy listener. The bind address must be in `127.0.0.0/8`. |
+| `MAX_STREAMS` | `4` | Maximum number of simultaneous HTTP streams. |
+| `STREAM_TIMEOUT_SECONDS` | `8` | udpxy multicast receive timeout. The HTTP connection to udpxy uses one additional second. |
+| `CACHE_FILE`, `CACHE_INTERVAL_SECONDS` | `/data/catalog.json`, `5` | Path and write interval for the persistent catalog. |
 
-Cache sa zapisuje atómovou výmenou súboru. Po reštarte sa z nej načítajú neexpirované relácie od aktuálne povolených odosielateľov. Pre playlist ďalej platí filter mediálnych skupín. Pri zmene multicast rozhrania, SAP skupín alebo SAP portu sa stará cache nepoužije. Po prerušení procesu môže chýbať zmena od posledného zápisu. Obsah cache je vhodné chrániť ako interné údaje o IPTV ponuke.
+The HTTP allowlist uses the TCP peer address and ignores forwarded headers. Clients behind the same NAT or proxy may share a source address. Use a trusted network and restrict the listener and allowlist to intended clients. Check that you have permission to relay the channels, especially when making them available remotely.
 
-## Web a API
+The cache uses atomic file replacement and restores unexpired announcements for the same SAP listener configuration. The current sender and media filters still apply. Channel IDs are derived from the protocol, group, port, and optional source, so duplicate announcements for the same stream produce one playlist entry.
 
-| GET | Výstup |
+## HTTP endpoints
+
+| GET | Response |
 |---|---|
-| `/` | Web so zoznamom kanálov, vyhľadávaním a odkazom na playlist |
-| `/playlist.m3u` | UTF-8 Extended M3U. Pri prázdnom katalógu obsahuje hlavičku `#EXTM3U`. |
-| `/api/channels` | JSON s názvom, ID, cieľovou skupinou, portom, protokolom, voliteľnou SSM adresou a HTTP URL |
-| `/api/stats` | Čas posledného SAP paketu a oznámenia ako Unix timestamp, počty prijatia a odmietnutia, relácie, kanály a aktívne streamy |
-| `/healthz` | JSON so stavom SAP socketov, procesu udpxy a zápisu cache. HTTP 200 pri dostupnej službe, 503 pri chybe. |
-| `/stream/<id>` | Živý MPEG-TS cez HTTP. 404 pri neznámom alebo expirovanom kanáli, 502 pri chybe udpxy alebo pri chýbajúcich dátach, 503 pri vyčerpaní limitu. |
+| `/` | Searchable channel list, service status, and playlist link. |
+| `/playlist.m3u` | Current UTF-8 Extended M3U playlist. An empty catalog returns the `#EXTM3U` header. |
+| `/api/channels` | Channel IDs, names, multicast endpoints, optional source addresses, and stream URLs. |
+| `/api/stats` | SAP timestamps, packet counters, catalog size, active streams, and health. |
+| `/healthz` | SAP listener, udpxy, and cache status. Returns 200 or 503. A healthy service can have an empty catalog. |
+| `/stream/<id>` | Live MPEG-TS. Returns 404 for an unavailable channel, 502 when udpxy cannot supply data, or 503 when the stream limit is reached. |
 
-ID vychádza z protokolu, multicast skupiny, portu a prípadnej adresy zdroja. Rovnaký cieľ z viacerých oznámení sa v playliste zobrazí raz. Kontrola stavu overuje dostupnosť služieb. Prázdny katalóg alebo výpadok konkrétneho kanála sa prejaví v štatistikách či pri prehrávaní.
+## Supported streams and announcements
 
-## Podpora SAP/SDP a limity udpxy
+- **SAP/SDP.** SAP version 1 with plain or zlib-compressed SDP, with or without the `application/sdp` MIME header. Signed and encrypted announcements are unsupported. Matching deletion messages, SDP `t=` windows, and the announcement timeout remove entries from the playlist. SDP repeat schedules (`r=`) are unsupported. [SAP specification](https://www.rfc-editor.org/rfc/rfc2974.html) · [SDP specification](https://www.rfc-editor.org/rfc/rfc8866.html)
+- **IPv4 UDP and RTP.** MPEG-TS over UDP and MPEG-TS over RTP. RTP must declare payload type 33 or map its payload type to `MP2T/90000`. udpxy strips RTP encapsulation. Transcoding, DRM handling, EPG generation, and combining separate RTP audio and video tracks are outside the relay's scope. [udpxy documentation](https://github.com/pcherenkov/udpxy/blob/31d4bcfabaade59d3efdee015df7979febf76bae/chipmunk/doc/en/udpxy.1)
+- **Source-specific multicast (SSM).** Groups in `232.0.0.0/8` require a matching `a=source-filter: incl IN IP4` with exactly one source. A valid single-source filter is also honored outside that range. The media-level filter overrides the session-level filter. Streams that require an unsupported or missing source filter are skipped. The network path must support IGMPv3 for SSM. [SDP source filters](https://www.rfc-editor.org/rfc/rfc4570.html)
+- **Relay capacity.** Each HTTP viewer uses one udpxy relay slot, even when viewers open the same channel. Four concurrent streams at 8 Mb/s each require about 32 Mb/s of outbound bandwidth before overhead.
 
-- SAPv1 prenáša obyčajné SDP aj zlib komprimované oznámenia. Prijíma SDP s MIME typom `application/sdp` aj starší formát bez MIME. Podpísané a šifrované SAP správy sa odmietajú. Zdrojové rozsahy odosielateľov obmedzujú príjem podľa siete. [RFC 2974](https://www.rfc-editor.org/rfc/rfc2974.html)
-- Kanál nahradí novšia verzia SDP od toho istého odosielateľa. Správa o zmazaní potrebuje zodpovedajúce pole `o=` vrátane verzie, rovnakú SAP zdrojovú adresu a rovnakú zdrojovú IP UDP paketu. Samotný 16-bitový SAP hash nie je identita kanála. Expirácia kombinuje nastavený vek oznámenia a časové okná SDP `t=`. Opakovacie rozvrhy `r=` sa nespracúvajú. [RFC 2974](https://www.rfc-editor.org/rfc/rfc2974.html), [RFC 8866](https://www.rfc-editor.org/rfc/rfc8866.html)
-- Relé používa IPv4 multicast. Podporované sú MPEG-TS cez UDP a RTP prenášajúce MPEG-TS, rozpoznané cez statický RTP payload 33 alebo mapovanie `MP2T/90000`. SDP k UDP popisuje transport a skutočný obsah overí až prehrávač. Udpxy vie odstrániť RTP hlavičky, nemá transkódovanie, DRM ani EPG a neskladá samostatné RTP audio a video. [Dokumentácia udpxy](https://github.com/pcherenkov/udpxy/blob/31d4bcfabaade59d3efdee015df7979febf76bae/chipmunk/doc/en/udpxy.1)
-- Pre `232.0.0.0/8` je povinný jednozdrojový `a=source-filter: incl IN IP4` zodpovedajúci skupine alebo `*`. Filter na úrovni média má prednosť pred filtrom relácie. Platný filter sa odovzdá ako `/udp/zdroj@skupina:port/` alebo `/rtp/zdroj@skupina:port/` aj mimo rozsahu 232/8. Chýbajúci, vylučovací či viaczdrojový filter sa pri SSM nevydáva ako ASM. Sieťová cesta pre SSM potrebuje podporu IGMPv3. [RFC 4570](https://www.rfc-editor.org/rfc/rfc4570.html), [zdrojový kód udpxy](https://github.com/pcherenkov/udpxy/blob/31d4bcfabaade59d3efdee015df7979febf76bae/chipmunk/netop.c)
-- Každý HTTP divák drží samostatnú relay reláciu aj pri rovnakom kanáli. Pri štyroch divákoch po 8 Mb/s počítaj približne s 32 Mb/s odchádzajúceho HTTP plus réžia. SAP oznámenie môže existovať aj pri vypadnutom video streame. Udpxy sa do mediálnej skupiny prihlasuje pri požiadavke na stream.
+## Troubleshooting
 
-## Prístup a vzdialené sledovanie
-
-Predvolené nastavenie sprístupní všetky aplikačné endpointy iba z loopbacku. Kontrola používa skutočnú zdrojovú IP TCP spojenia a ignoruje `X-Forwarded-For`. Ide o sieťové obmedzenie prístupu bez účtov používateľov. Každý klient za rovnakým povoleným NAT alebo proxy má z pohľadu služby rovnakú zdrojovú IP. Použi konkrétnu bind adresu a povolené `/32`, najmä pri prístupe z viacerých sietí. Službu nevystavuj do verejného internetu.
-
-Pre vzdialené sledovanie si vopred over súhlas správcu pracovnej siete a oprávnenie na vzdialený prenos či ďalšiu distribúciu podľa podmienok poskytovateľa a práv k obsahu. Schválený existujúci Tailscale alebo iný privátny prístup môže prenášať už hotový HTTP unicast, ak je zdrojová IP a trasa dostupná a povolená. Ak sa doma používa iba Jellyfin, stačí schválený prístup k Jellyfinu. SAP2IPTV potom potrebuje prístup len zo Synology a správcovských adries.
-
-## Diagnostika
-
-| Pozorovanie | Overenie |
+| Symptom | Check |
 |---|---|
-| Kontajner reštartuje | `docker compose logs --tail=100 sap2iptv`. Skontroluj lokálnu IP pre bind, obsadené TCP porty, multicast IP rozhrania a dostupnosť Docker hostu. |
-| `healthz` hlási chybu | Vo výstupe pozri `sap_listener`, `udpxy`, `cache`. Ak interná kontrola vracia 403, skontroluj loopback CIDR. Pri chybe cache over, či používateľ 10001 môže zapisovať do dátového zväzku. |
-| Katalóg je prázdny | Pozri `sap_packets`, `announcements` a `last_sap_packet_at`. Pri nule over IPTV VLAN, adresu rozhrania, SAP skupinu a UDP port. Na Linux hoste použi `ip maddr show dev IPTV_IF` a so schváleným prístupom `sudo tcpdump -ni IPTV_IF 'igmp or udp port 9875'`. Nahraď `IPTV_IF` skutočným názvom rozhrania. |
-| SAP pakety pribúdajú, kanály chýbajú | V `/api/stats` pozri `sender_denied`, `media_denied`, `unsupported_media`, `ssm_needs_single_source`, `unsupported_source_filter` a `invalid_ssm_source`. Oznámenie môže byť mimo časového okna alebo obsahovať nepodporované SDP. |
-| Playlist funguje, stream vracia 502 alebo vypadáva | Počas požiadavky over video na IPTV rozhraní príkazom `sudo tcpdump -ni IPTV_IF 'igmp or (udp and dst host 239.10.0.1 and dst port 5000)'` s reálnou skupinou a portom. Pri SSM porovnaj zdrojový IPv4 s SDP a over IGMPv3 v IPTV sieti. Na pracovnom Linux hoste môže správca porovnať lokálny udpxy stream cez `http://127.0.0.1:4022/udp/239.10.0.1:5000/`. |
-| Funguje z Linuxu, Jellyfin má 403 alebo timeout | Porovnaj zdrojovú IP spojenia z NAS s `HTTP_ALLOWED_CIDRS`, over existujúcu trasu, bind adresu a dostupnosť portu z bridge kontajnera. V playliste musia byť URL s adresou dostupnou z Jellyfinu. |
-| Stream vráti 503 | Pozri `active_streams`, `max_streams` a `stream_limit_reached`. Uvoľni otvorené prehrávania a skontroluj súbežné nahrávanie a sledovanie v Jellyfine. |
+| The container cannot start | Read `docker compose logs --tail=100 sap2iptv`. Confirm that the bind and multicast addresses are assigned locally and the HTTP ports are free. |
+| The playlist is empty | Inspect `sap_packets` and `last_sap_packet_at` in `/api/stats`. Check the interface, SAP group, and UDP port with `ip maddr show dev IPTV_IF` or `sudo tcpdump -ni IPTV_IF 'igmp or udp port 9875'`. Replace `IPTV_IF` with the actual interface name. |
+| SAP packets arrive but no channels appear | Check `sender_denied`, `media_denied`, `unsupported_media`, and the source-filter counters. Check whether the session's time window is active. |
+| A stream returns 502 or stops | Look for traffic to the channel's multicast group and port while a client requests it. For SSM, check the source address in SDP and verify that the path supports IGMPv3. |
+| A client gets 403 or cannot connect | Verify the client's TCP source address, `HTTP_ALLOWED_CIDRS`, the bind address, and network reachability. Check that playlist URLs use the correct `PUBLIC_BASE_URL`. |
+| Health check fails | Inspect `sap_listener`, `udpxy`, and `cache` in `/healthz`. Keep loopback in the HTTP allowlist and check that UID 10001 can write to the cache volume. |
+| A stream returns 503 | Compare `active_streams` and `max_streams` in `/api/stats`. |
 
-## Testy a stav overenia
+## Tests and container image
 
 ```bash
 python -B -m unittest discover -s tests -v
 docker build --target test -t sap2iptv:test .
-```
-
-Testy pokrývajú SAP, cache a HTTP rozhranie. Pre relay používajú lokálnu náhradu udpxy. Pri odovzdaní prešlo 15 testov na Windows s Python 3.14 a kontrola konfigurácie Compose so vzorovou konfiguráciou. Docker CLI bolo dostupné, lokálny Docker Engine však neodpovedal. Zostavenie image, skutočné IPv4 multicast prihlásenia, filtrovanie SSM v jadre a prehrávanie v Jellyfine sa preto musia overiť na Linuxe. Pred pridaním tunera skontroluj aspoň jeden ASM kanál a, ak ho zdroj ponúka, jeden SSM kanál.
-
-## Docker image z GitHub Actions
-
-Workflow [Docker image](https://github.com/Unlink/SAP2IPTV/actions/workflows/docker.yml) beží pri pushi do `main` a dá sa spustiť aj ručne. Overí Compose, spustí testy v Docker builde a skontroluje štart kontajnera s reálnym udpxy na Linuxe. Po úspechu na `main` publikuje obraz pre `linux/amd64` do GitHub Container Registry s tagmi `latest` a `sha-<celé SHA commitu>`. Workflow iba zostavuje a publikuje obraz.
-
-```bash
 docker pull ghcr.io/unlink/sap2iptv:latest
 ```
 
-Pri privátnom balíku sa treba pred stiahnutím prihlásiť do `ghcr.io` s oprávnením čítať balík. Viditeľnosť sa spravuje v GitHub Packages. Na prehrávanie a multicast zo skutočnej IPTV siete stále treba overenie z pracovného Linux hosta. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
-
-## Budúca fáza doma
-
-Po schválení práv a prístupu môže samostatný domáci server čítať autorizovaný HTTP stream z tejto brány alebo Jellyfinu a lokálne ho prebaľovať cez FFmpeg do MPEG-TS multicastu. TTL 1 obmedzí dosah na lokálny segment. Pridelenie domácich multicastových adries, domáce SAP oznámenia a správa počtu streamov budú súčasťou samostatnej fázy.
+The [Docker image workflow](https://github.com/Unlink/SAP2IPTV/actions/workflows/docker.yml) runs on pushes to `main` and on manual runs. It validates Compose, runs the test suite in Docker, and checks that the Linux container starts with udpxy. Successful runs on `main` publish a `linux/amd64` image with the tags `latest` and `sha-<full commit SHA>`. If the package is private, sign in to GHCR with read access before pulling. The startup check covers the container and health endpoint. Verify reception and playback against your own multicast feed.
