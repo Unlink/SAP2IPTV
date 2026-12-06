@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="sk">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,19 +12,19 @@
     <header>
       <div>
         <h1>SAP2IPTV</h1>
-        <p id="status" role="status">Načítavam stav služby…</p>
+        <p id="status" role="status">Loading service status…</p>
       </div>
-      <a class="button" href="/playlist.m3u">Otvoriť M3U</a>
+      <a class="button" href="/playlist.m3u">Open M3U playlist</a>
     </header>
     <section aria-labelledby="channels-title">
       <div class="toolbar">
-        <h2 id="channels-title">Kanály <span id="count"></span></h2>
-        <label>Hľadať <input id="filter" type="search" placeholder="Názov kanála"></label>
+        <h2 id="channels-title">Channels <span id="count"></span></h2>
+        <label>Search <input id="filter" type="search" placeholder="Channel name"></label>
       </div>
-      <p id="empty">Načítavam kanály…</p>
+      <p id="empty">Loading channels…</p>
       <ul id="channels"></ul>
     </section>
-    <footer><a href="/api/stats">Štatistiky</a> <a href="/healthz">Stav služby</a></footer>
+    <footer><a href="/api/stats">Statistics</a> <a href="/healthz">Service status</a></footer>
   </main>
 </body>
 </html>

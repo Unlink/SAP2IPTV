@@ -7,13 +7,13 @@ let channels = [];
 let loaded = false;
 
 function render() {
-  const query = filter.value.trim().toLocaleLowerCase('sk');
-  const matches = channels.filter(channel => channel.name.toLocaleLowerCase('sk').includes(query));
+  const query = filter.value.trim().toLowerCase();
+  const matches = channels.filter(channel => channel.name.toLowerCase().includes(query));
   count.textContent = loaded ? String(channels.length) : '';
   empty.hidden = matches.length > 0;
-  empty.textContent = !loaded ? 'Kanály sa nepodarilo načítať.'
-    : query ? 'Žiadny kanál nezodpovedá vyhľadávaniu.'
-      : 'Katalóg zatiaľ neobsahuje dostupné kanály.';
+  empty.textContent = !loaded ? 'Could not load channels.'
+    : query ? 'No channels match your search.'
+      : 'No channels available yet.';
   list.replaceChildren(...matches.map(channel => {
     const row = document.createElement('li');
     const label = document.createElement('div');
@@ -43,11 +43,11 @@ async function refresh() {
     const [data, stats] = await Promise.all([get('/api/channels'), get('/api/stats')]);
     channels = data.channels;
     loaded = true;
-    const streaming = stats.active_streams + '/' + stats.max_streams + ' streamov';
-    const health = stats.health.ok ? 'Služba dostupná' : 'Služba má obmedzenú prevádzku';
+    const streaming = 'Active streams ' + stats.active_streams + '/' + stats.max_streams;
+    const health = stats.health.ok ? 'Service online' : 'Service degraded';
     statusLine.textContent = health + ' · ' + streaming;
   } catch {
-    statusLine.textContent = 'Stav služby sa nepodarilo načítať.';
+    statusLine.textContent = 'Could not load service status.';
   }
   render();
   setTimeout(refresh, 10000);
