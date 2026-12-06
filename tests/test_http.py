@@ -100,6 +100,10 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.request(server, path)[0], 503)
         service.stream_slots.release()
         self.assertEqual(self.request(server, path)[0], 502)
+        # Wait for the relay handler to release the only available slot.
+        self.assertTrue(service.stream_slots.acquire(timeout=2))
+        for _ in range(service.settings.stream_limit):
+            service.stream_slots.release()
         self.assertEqual(json.loads(self.request(server, "/api/stats")[1])["active_streams"], 0)
 
 
